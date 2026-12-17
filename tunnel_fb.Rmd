@@ -928,6 +928,12 @@ t.test(all.data$latency[all.data$condition=="false_belief"], all.data$latency[al
 
 #check mean man.check.dur
 t.test(all.data$man_check_duration[all.data$condition=="false_belief"], all.data$man_check_duration[all.data$condition=="true_belief"], paired=FALSE) #not significantly different, as expected: t = -1.416, df = 59, p-value = 0.162
+
+#exploratory: only dogs that approached tunnel included in this analysis
+approach.data<-all.data %>% 
+  filter(man_check_approach_tunnel==1)
+t.test(approach.data$latency[approach.data$condition=="false_belief"], approach.data$latency[approach.data$condition=="true_belief"], paired=FALSE)
+#t = 2.53, df = 66.59, p-value = 0.014
 ```
 #Analyse man check approach tunnel
 
@@ -1008,4 +1014,410 @@ kappa_result.at
 icc(reliab.data[,c("latency", "latency2")])
 ```
 
+# Only dogs that approached tunnel in TB
+```{r}
+model.data.subset<-model.data %>% 
+  filter(condition=="false_belief" | (condition=="true_belief" & man_check_approach_tunnel==1)) %>% 
+   mutate(z.age = as.numeric(scale(age_months, scale = T, center = T)), #age scaled and centered (=z-transformed, we subtracted the mean and divided by SD)
+         sex.c = as.numeric(scale(as.numeric(as.factor(sex)), scale=F, center=T)), #factors manually dummy coded and centered (i.e., we subtracted the mean value from each observed value)
+         condition.c = as.numeric(scale(as.numeric(as.factor(condition)), scale=F, center=T)),
+         breed_type.c = as.numeric(scale(as.numeric(as.factor(breed_type)), scale=F, center=T)),
+         first_baited_bucket.c = as.numeric(scale(as.numeric(as.factor(first_baited_bucket)), scale=F, center=T)),
+         training.c = as.numeric(scale(as.numeric(as.factor(training)), scale=F, center=T))
+         )
+```
 
+### GLMM 03: choice - only dogs who approached tunnel in TB
+```{r}
+xx.fe.re.03=fe.re.tab(fe.model="choice ~ condition*breed_type + age_months + sex + first_baited_bucket",
+                   re="(1|breed_recoded)", data=model.data.subset)
+xx.fe.re.03$summary
+```
+
+``` {r mixed modeling, error=TRUE}
+#full model with all rs within breed
+
+full.choice.int.subset <- glmer(choice ~ condition*breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+```
+
+#### model output
+  + Coefficients
+```{r}
+round(summary(full.choice.int.subset)$coefficients, 3)
+```
+  + Individual predictors: likelihood ratio tests  
+Drop1: P values for the individual effects were based on likelihood ratio tests comparing the full with respective reduced models (Barr et al., 2013; R function drop1 with argument 'test' set to "Chisq"). 
+
+```{r}
+drop1.full.int.subset=drop1(full.choice.int.subset, test="Chisq")
+round(drop1.full.int.subset,3)
+#interaction not significant (chisq=0.006, p= 0.937)
+```
+####the interaction condition*breed_type is not significant, so we remove it but keep both main effects
+``` {r mixed modeling, error=TRUE}
+#full model with all rs within breed
+
+full.choice.breed.subset  <- glmer(choice ~ condition + breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+#null model without breed type and condition
+
+null.choice.breed.subset <- glmer(choice ~  z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+as.data.frame(anova(null.choice.breed.subset, full.choice.breed.subset, test="Chisq")) #full-null model comparison is not significant (chisq(2)=3.25, p = 0.197)
+```
+## GLMM 04 - training - only dogs who approached tunnel in TB
+
+```{r}
+full.choice.tr.int.subset <- glmer(choice ~ training*condition + breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + training.c*condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+drop1.full.choice.tr.int.subset=drop1(full.choice.tr.int.subset, test="Chisq")
+round(drop1.full.choice.tr.int.subset,3)
+#interaction not significant (chisq=0.012, p=0.914)
+
+#refit model without interaction
+full.choice.tr.subset <- glmer(choice ~ training + condition + breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + training.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+
+#null model without training, condition and breed type
+
+null.choice.tr.subset <- glmer(choice ~ z.age + sex + first_baited_bucket+
+             (1+ sex.c + training.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+as.data.frame(anova(null.choice.tr.subset, full.choice.tr.subset, test="Chisq")) #full-null model comparison is not significant (Chisq(4)=8.49, p=0.075)
+```
+##Compare rate of choosing A between dogs who inspected and did not inspect in TB
+```{r}
+model.data.approach.tunnel <- model.data %>% 
+ # filter(condition=="true_belief") %>% 
+  mutate(man_check_approach_tunnel=as.factor(man_check_approach_tunnel)) %>% 
+  group_by(man_check_approach_tunnel, condition) %>% 
+  summarise(mean_choice=mean(choice, na.rm=T))
+```
+# Only dogs that approached tunnel in either condition
+```{r}
+model.data.subset2<-model.data %>% 
+  filter(man_check_approach_tunnel==1) %>% #keep dogs that approached tunnel and both conds
+   mutate(z.age = as.numeric(scale(age_months, scale = T, center = T)), #age scaled and centered (=z-transformed, we subtracted the mean and divided by SD)
+         sex.c = as.numeric(scale(as.numeric(as.factor(sex)), scale=F, center=T)), #factors manually dummy coded and centered (i.e., we subtracted the mean value from each observed value)
+         condition.c = as.numeric(scale(as.numeric(as.factor(condition)), scale=F, center=T)),
+         breed_type.c = as.numeric(scale(as.numeric(as.factor(breed_type)), scale=F, center=T)),
+         first_baited_bucket.c = as.numeric(scale(as.numeric(as.factor(first_baited_bucket)), scale=F, center=T)),
+         training.c = as.numeric(scale(as.numeric(as.factor(training)), scale=F, center=T))
+         )
+
+levels(as.factor(model.data.subset2$man_check_approach_tunnel))
+```
+
+### GLMM 05: choice - only dogs who approached tunnel in either condition
+```{r}
+xx.fe.re.05=fe.re.tab(fe.model="choice ~ condition*breed_type + age_months + sex + first_baited_bucket",
+                   re="(1|breed_recoded)", data=model.data.subset2)
+xx.fe.re.05$summary
+```
+
+``` {r mixed modeling, error=TRUE}
+#full model with all rs within breed
+
+full.choice.int.subset2 <- glmer(choice ~ condition*breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset2, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+```
+
+#### model output
+  + Coefficients
+```{r}
+round(summary(full.choice.int.subset2)$coefficients, 3)
+```
+  + Individual predictors: likelihood ratio tests  
+Drop1: P values for the individual effects were based on likelihood ratio tests comparing the full with respective reduced models (Barr et al., 2013; R function drop1 with argument 'test' set to "Chisq"). 
+
+```{r}
+drop1.full.int.subset2=drop1(full.choice.int.subset2, test="Chisq")
+round(drop1.full.int.subset2,3)
+#interaction not significant (chisq=0.12, p= 0.729)
+```
+####the interaction condition*breed_type is not significant, so we remove it but keep both main effects
+``` {r mixed modeling, error=TRUE}
+#full model with all rs within breed
+
+full.choice.breed.subset2  <- glmer(choice ~ condition + breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset2, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+#null model without breed type and condition
+
+null.choice.breed.subset2 <- glmer(choice ~  z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset2, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+as.data.frame(anova(null.choice.breed.subset2, full.choice.breed.subset2, test="Chisq")) #full-null model comparison is significant (chisq(2)=8.26, p = 0.016)
+```
+
+```{r}
+#results
+drop1.full.subset2=drop1(full.choice.breed.subset2, test="Chisq")
+round(drop1.full.subset2,3)
+#condition significant (chisq=3.87, p= 0.049)
+
+
+summary(full.choice.breed.subset2)$coefficients
+```
+#### confidence intervals
+
+```{r}
+boot.res.breed.subset2=boot.glmm.pred(model.res=full.choice.breed.subset2, excl.warnings=T,
+	nboots=1000, para=T)
+res.breed.subset2<-round(boot.res.breed.subset2$ci.estimates, 2)
+res.breed.subset2
+```
+
+#### model stability
+
+```{r eval=FALSE, include=FALSE}
+
+# One breed at a time excluded to assess the impact of possible outliers 
+m.stab.breed.subset2 <- glmm.model.stab(model.res = full.choice.breed.subset2, use = c("breed_recoded"))
+
+table(m.stab.breed.subset2$detailed$lme4.warnings) #several models failed to converge
+
+xx.breed.subset2 <- as.data.frame(round(m.stab.breed.subset2$summary[, -1], 2))
+#table with model stability
+xx.breed.subset2
+
+#plot of stability (remember to execute all three lines at the same time)
+png("plots/bin_glmm05_breed_type_subset2_stability.png")
+m.stab.plot(round(m.stab.breed.tr$summary[, -1], 3))
+dev.off()
+```
+
+#### Variance Inflation Factors
+```{r}
+vif(full.choice.breed.subset2) #collinearity is no problem
+```
+
+#### Distribution of BLUPs
+```{r}
+ranef.diagn.plot(full.choice.breed.subset2)
+```
+#### Output table - choice: condition + training + breed type
+
+```{r}
+mm5_choice_output_table <-
+  bind_cols(as.data.frame(summary(full.choice.breed.subset2)$coeff),
+            drop1.full.subset2,
+            res.breed.subset2,
+            xx.breed.subset2[1:6,-1]
+            ) %>%
+  dplyr::select(
+    Estimate,
+    SE = `Std. Error`,
+    Chi2 = LRT,
+    df = npar,
+    p = `Pr(Chi)`,
+    LowerCI = X2.5.,
+    UpperCI = X97.5.,
+    min,
+    max,
+    #delta_aic
+  ) %>% #
+  mutate(across(.cols = c(p), ~ format(round(.x, 3), nsmall = 3))) %>%
+  mutate(across(.cols = c(Estimate:df), ~ format(round(.x, 2), nsmall = 2))) %>%
+ mutate(across(.cols = c(LowerCI:max), ~ format(round(.x, 2), nsmall = 2))) %>%  #mutate(across(Chi2:p, ~replace_na(.x, "")))%>%
+  mutate(p = replace(p, p == 0, "<0.001"))
+
+write.csv(mm5_choice_output_table, file = "./saves/mm5_choice_output_table_breed_type.csv")
+```
+
+#### Plot choices as a function of condition and breed type in the subset of dogs who looked through the tunnel
+
+```{r}
+plot.data.subset2 <- model.data.subset2 %>%
+  mutate(choice = ifelse(first_touch_letter == "A", 1, 0)) %>%
+  mutate(condition = fct_relevel(
+    fct_recode(
+      condition,
+      "false belief" = "false_belief",
+      "true belief" = "true_belief"
+    ),
+    "false belief",
+    "true belief"
+  )) %>% #specify order of factor levels for factor_relevel
+  group_by(condition, breed_type) %>% 
+  summarise(
+    mean.choiceA = mean(choice),
+    sd.choiceA = sd(choice),
+    n.choseA = sum(choice),
+    median.choiceA = median(choice),
+    n.tested.per.cond = length(choice),
+    se.choiceA = sd(choice) / sqrt(length(choice))
+  )
+
+##barplot of choices by experimental group
+
+p.choice.subset2 <- ggplot(data = plot.data.subset2, aes(x = condition, y = mean.choiceA)) +
+  geom_bar(stat = "identity", alpha = 0.5) +
+  geom_errorbar(aes(ymin = mean.choiceA - se.choiceA, ymax = mean.choiceA + #error bars represent standard error
+                      se.choiceA),
+                width = .2) +
+  ylim(0,1) + 
+  facet_wrap("breed_type") +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.text.y = element_text(size = 12),
+    axis.title.x = element_text(size = 13),
+  axis.title.y = element_text(size = 13)
+  ) +
+  labs(x = "Experimental group", y = "Proportion of bucket A choices")+
+  ggtitle("Only dogs who had looked through the tunnel (N=78)")
+
+p.choice.subset2
+```
+```{r}
+ggsave(
+  "./plots/choices_only_dogs_who_looked_through_tunnel.png",
+  plot = p.choice.subset2,
+  device = NULL,
+  scale = 0.65,
+  width = 8,
+  height = 6,
+  #units = c("in", "cm", "mm"),
+  dpi = 620,
+  limitsize = TRUE
+)
+```
+
+## GLMM 06 - training - only dogs who approached tunnel in both conditions
+
+```{r}
+full.choice.tr.int.subset2 <- glmer(choice ~ training*condition + breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + training.c*condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset2, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+drop1.full.choice.tr.int.subset2=drop1(full.choice.tr.int.subset2, test="Chisq")
+round(drop1.full.choice.tr.int.subset2,3)
+#interaction not significant (chisq=1.17, p=0.280)
+
+#refit model without interaction
+full.choice.tr.subset2 <- glmer(choice ~ training + condition + breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + training.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset2, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+
+#null model without training, condition and breed type
+
+null.choice.tr.subset2 <- glmer(choice ~ z.age + sex + first_baited_bucket+
+             (1+ sex.c + training.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset2, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+as.data.frame(anova(null.choice.tr.subset2, full.choice.tr.subset2, test="Chisq")) #full-null model comparison is not significant (Chisq(4)=8.78, p=0.067)
+```
+# Only dogs that approached tunnel in TB and did not in FB (N=72)
+```{r}
+model.data.subset1<-model.data %>% 
+  filter((condition=="false_belief" & man_check_approach_tunnel==0) | (condition=="true_belief" & man_check_approach_tunnel==1)) %>% 
+   mutate(z.age = as.numeric(scale(age_months, scale = T, center = T)), #age scaled and centered (=z-transformed, we subtracted the mean and divided by SD)
+         sex.c = as.numeric(scale(as.numeric(as.factor(sex)), scale=F, center=T)), #factors manually dummy coded and centered (i.e., we subtracted the mean value from each observed value)
+         condition.c = as.numeric(scale(as.numeric(as.factor(condition)), scale=F, center=T)),
+         breed_type.c = as.numeric(scale(as.numeric(as.factor(breed_type)), scale=F, center=T)),
+         first_baited_bucket.c = as.numeric(scale(as.numeric(as.factor(first_baited_bucket)), scale=F, center=T)),
+         training.c = as.numeric(scale(as.numeric(as.factor(training)), scale=F, center=T))
+         )
+
+table(model.data.subset1$condition, model.data.subset1$breed_type)
+```
+
+### GLMM 07: choice - only dogs who approached tunnel in TB and did not in FB
+```{r}
+xx.fe.re.07=fe.re.tab(fe.model="choice ~ condition*breed_type + age_months + sex + first_baited_bucket",
+                   re="(1|breed_recoded)", data=model.data.subset1)
+xx.fe.re.07$summary
+```
+
+``` {r mixed modeling, error=TRUE}
+#full model with all rs within breed
+
+full.choice.int.subset1 <- glmer(choice ~ condition*breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset1, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+) 
+#original model gave very high std dev. for condition and breed type so I tried simplifying it. This is probably due to very few observations of independent dogs (6) in FB group.
+
+full.choice.int.subset1.simple <- glmer(choice ~ condition*breed_type +
+             (1+  condition.c * first_baited_bucket.c || breed_recoded),
+             data = model.data.subset1, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+) 
+
+#but simplifying it does not help 
+```
+
+#### model output
+  + Coefficients
+```{r}
+round(summary(full.choice.int.subset1)$coefficients, 3)
+```
+  + Individual predictors: likelihood ratio tests  
+Drop1: P values for the individual effects were based on likelihood ratio tests comparing the full with respective reduced models (Barr et al., 2013; R function drop1 with argument 'test' set to "Chisq"). 
+
+```{r}
+drop1.full.int.subset1=drop1(full.choice.int.subset1, test="Chisq")
+round(drop1.full.int.subset1,3)
+#interaction not significant (chisq=-2.069, p = 1)
+```
+####the interaction condition*breed_type is not significant, so we remove it but keep both main effects
+``` {r mixed modeling, error=TRUE}
+#full model with all rs within breed
+
+full.choice.breed.subset1  <- glmer(choice ~ condition + breed_type + z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset1, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+#null model without breed type and condition
+
+null.choice.breed.subset1 <- glmer(choice ~  z.age + sex + first_baited_bucket+
+             (1+ sex.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
+             data = model.data.subset1, family = binomial,
+             control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
+)
+
+as.data.frame(anova(null.choice.breed.subset1, full.choice.breed.subset1, test="Chisq")) #full-null model comparison is not significant (chisq(2)=0.40, p = 0.817)
+```
