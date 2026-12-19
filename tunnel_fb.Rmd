@@ -7,11 +7,13 @@ output: html_document
 
 ```{r setup, include=FALSE}
 #rm(list=ls())
+
+options(knitr.duplicate.label = "allow")
 library(tidyverse)
 library(ggplot2)
 library(lme4)
 library(ggsignif)
-library(summarytools)
+if (requireNamespace("summarytools", quietly = TRUE)) library(summarytools)
 library(car)
 source("functions/diagnostic_fcns.r")
 source("functions/glmm_stability.r")
@@ -23,17 +25,18 @@ load("./workspace/Tunnel_FB_workspace.RData")
 
 ```{r cars}
 #import choice data
-xdata <- read.csv("data/Tunnel_FB_tested_dogs.csv", header = TRUE) %>% 
+
+xdata <- read.csv("data/Tunnel_FB_tested_dogs.csv", header = TRUE) %>%
    mutate(first_touch_letter = as.factor(first_touch_letter),
          condition = as.factor(condition),
-         age_months = as.numeric(age_months)) %>% 
+         age_months = as.numeric(age_months)) %>%
   filter(first_touch_letter %in% c("A", "B")) %>%   # Keep rows where first_touch_letter is "A" or "B" in case of NAs
   droplevels()
 
 which(is.na(xdata$first_touch_letter)) #double check for NAs
 
 #import latency data
-ldata<-read.csv("data/Tunnel_FB_latency.csv", header = TRUE) %>% 
+ldata<-read.csv("data/Tunnel_FB_latency.csv", header = TRUE) %>% # 
   select(where(~ any(!is.na(.)))) %>%  #keeps only columns where at least one value is not NA (gets rid of columns containing only NAs) %>% 
   select(-c("X", "Scoring", "Start_Frame", "Stop_Frame", "Value"))
 ```
@@ -54,15 +57,17 @@ ldata<-ldata %>%
 
 ## Join choice and latency data
 ```{r}
-all.data<-xdata %>% 
+all.data<-xdata %>%
+  mutate(CDL_name = as.factor(CDL_name))%>%
 full_join(ldata, by = "CDL_name") #left join if not all dogs have been coded
+
 ```
 # Subjects
 ```{r}
 summary(all.data$age_months)
 #dogs' mean age: 70.34, range: 9 - 180 months; SD:+/- 40.62 months
-mean(all.data$age[all.data$condition=="false_belief"])
-mean(all.data$age[all.data$condition=="true_belief"])
+mean(all.data$age_months[all.data$condition=="false_belief"]) 
+mean(all.data$age_months[all.data$condition=="true_belief"]) 
 sd(all.data$age_months)
 table(all.data$sex)
 table(all.data$sex, all.data$condition)
@@ -72,7 +77,7 @@ table(all.data$training, all.data$breed_type)
 table(all.data$breed_type, all.data$condition)  
 table(all.data$training, all.data$condition)
 
-tb.data<-all.data %>% 
+tb.data<-all.data %>%
   filter(condition=="true_belief")
 fb.data<-all.data %>% 
   filter(condition=="false_belief")
@@ -187,7 +192,7 @@ table(all.data$training) #no yes
 
 table(all.data$FCI_group[all.data$training=="no"])
 
-table(all.data$first_touch_letter, all.data$training, xdata$condition)
+table(all.data$first_touch_letter, all.data$training, all.data$condition) 
 
 #experimenter ID
 table(all.data$communicator, all.data$condition) #5 communicators
@@ -649,7 +654,7 @@ levels(as.factor(all.data$breed_recoded))
          training.c = as.numeric(scale(as.numeric(as.factor(training)), scale=F, center=T))
          )
 
-view(dfSummary(model.data))
+if (requireNamespace("summarytools", quietly = TRUE)) view(dfSummary(model.data)) #  only run if summarytools is installed
 
 #checking familiarisation performance is as expected (max 4 trials per phase)
 which(model.data$nr_fam_phase1_trials>4) 
@@ -820,13 +825,15 @@ full.choice.tr <- glmer(choice ~ training + condition + breed_type + z.age + sex
 
 #null model without training, condition and breed type
 
+
 null.choice.tr <- glmer(choice ~ z.age + sex + first_baited_bucket+
-             (1+ sex.c + training.c + first_baited_bucket.c + z.age || breed_recoded),
+             (1+ sex.c + training.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
              data = model.data, family = binomial,
              control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
 )
 
-as.data.frame(anova(null.choice.tr, full.choice.tr, test="Chisq")) #full-null model comparison is significant, so we can proceed to draw inference about the fixed effects of training, condition and breed type. 
+as.data.frame(anova(null.choice.tr, full.choice.tr, test="Chisq")) #full-null model comparison is significant, so we can proceed to draw inference about the fixed effects of training, condition and breed type.
+
 ```
 #### model output
   + Coefficients
@@ -949,8 +956,22 @@ sum(as.numeric(xdata$man_check_approach_tunnel[xdata$condition=="true_belief"]))
 #proportion dogs approaching tunnel in FB: 55% 
 sum(as.numeric(xdata$man_check_approach_tunnel[xdata$condition=="false_belief"]))/length(xdata$man_check_approach_tunnel[xdata$condition=="false_belief"])
 
-#binomial test to check if these two proportions differ
-binom.test(sum(as.numeric(xdata$man_check_approach_tunnel[xdata$condition=="false_belief"])), 60, p=sum(as.numeric(xdata$man_check_approach_tunnel[xdata$condition=="true_belief"])/60))
+table(xdata$condition, xdata$man_check_approach_tunnel)
+fisher.test(table(xdata$condition, xdata$man_check_approach_tunnel))
+prop.test(table(xdata$condition, xdata$man_check_approach_tunnel))
+
+# Manipulation check split by breed type (recommended for the Results): only cooperative dogs approached the tunnel more often in TB than FB.
+# Cooperative: TB 30/37 vs FB 14/35, Fisher p < .001; independent: TB 15/23 vs FB 19/25, Fisher p = .53
+table(xdata$breed_type, xdata$condition, xdata$man_check_approach_tunnel)
+fisher.test(table(cooperative_data$condition, cooperative_data$man_check_approach_tunnel))
+fisher.test(table(independent_data$condition, independent_data$man_check_approach_tunnel))
+# condition x breed type interaction on the probability to approach the tunnel (LRT chisq(1) = 8.32, p = .004)
+approach.glm <- glm(as.numeric(man_check_approach_tunnel) ~ condition * breed_type, data = xdata, family = binomial)
+drop1(approach.glm, test = "Chisq")
+# mean latency to approach by breed type and condition (cooperative 12.3 vs 21.1 s; independent 13.8 vs 16.1 s)
+all.data %>% group_by(breed_type, condition) %>% summarise(mean.latency = mean(latency, na.rm = TRUE), .groups = "drop")
+t.test(latency ~ condition, data = filter(all.data, breed_type == "cooperative"))
+t.test(latency ~ condition, data = filter(all.data, breed_type == "independent"))
 ```
 #Inter-observer reliability
 ```{r}
@@ -1007,7 +1028,7 @@ cat("Percentage Agreement:", round(percentage_agreement.at, 2), "%\n") # 88.89 %
 #calculate Cohen's kappa
 kappa_result.at <- kappa2(reliab.data[, c("Approached_tunnel", "man_check_approach_tunnel")], "unweighted")
 kappa_result.at
-#Subjects = 36; Raters = 2 Kappa = 0.933 z = 5.61 p-value = 2.03e-08 
+#Subjects = 36; Raters = 2 Kappa = 0.71 
 
 
 # Latency to approach tunnel
@@ -1101,12 +1122,18 @@ full.choice.tr.subset <- glmer(choice ~ training + condition + breed_type + z.ag
 #null model without training, condition and breed type
 
 null.choice.tr.subset <- glmer(choice ~ z.age + sex + first_baited_bucket+
-             (1+ sex.c + training.c + first_baited_bucket.c + z.age || breed_recoded),
+             (1+ sex.c + training.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
              data = model.data.subset, family = binomial,
              control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
 )
 
-as.data.frame(anova(null.choice.tr.subset, full.choice.tr.subset, test="Chisq")) #full-null model comparison is not significant (Chisq(4)=8.49, p=0.075)
+as.data.frame(anova(null.choice.tr.subset, full.choice.tr.subset, test="Chisq"))
+#  full-null comparison IS significant, chisq(3) = 8.32, p = 0.040 
+
+#  Because the full-null comparison is now significant, the individual predictors are tested
+# (condition chisq(1) = 2.21, p = 0.137; training chisq(1) = 3.53, p = 0.060; breed type chisq(1) = 2.10, p = 0.147)
+drop1.full.tr.subset=drop1(full.choice.tr.subset, test="Chisq")
+round(drop1.full.tr.subset,3)
 ```
 ##Compare rate of choosing A between dogs who inspected and did not inspect in TB
 ```{r}
@@ -1215,7 +1242,7 @@ xx.breed.subset2
 
 #plot of stability (remember to execute all three lines at the same time)
 png("plots/bin_glmm05_breed_type_subset2_stability.png")
-m.stab.plot(round(m.stab.breed.tr$summary[, -1], 3))
+m.stab.plot(round(m.stab.breed.subset2$summary[, -1], 3)) 
 dev.off()
 ```
 
@@ -1339,13 +1366,21 @@ full.choice.tr.subset2 <- glmer(choice ~ training + condition + breed_type + z.a
 
 #null model without training, condition and breed type
 
+
 null.choice.tr.subset2 <- glmer(choice ~ z.age + sex + first_baited_bucket+
-             (1+ sex.c + training.c + first_baited_bucket.c + z.age || breed_recoded),
+             (1+ sex.c + training.c + condition.c + first_baited_bucket.c + z.age || breed_recoded),
              data = model.data.subset2, family = binomial,
              control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5))
 )
 
-as.data.frame(anova(null.choice.tr.subset2, full.choice.tr.subset2, test="Chisq")) #full-null model comparison is not significant (Chisq(4)=8.78, p=0.067)
+as.data.frame(anova(null.choice.tr.subset2, full.choice.tr.subset2, test="Chisq"))
+#  full-null comparison IS significant, chisq(3) = 8.78, p = 0.032
+
+#  Because the full-null comparison is now significant, the individual predictors are tested
+# (no single test predictor significant: condition p = 0.083, breed type p = 0.053, training p = 0.386)
+# Note: the LRT for first_baited_bucket is negative (-0.21), i.e. the reduced model without it did not converge; this affects a control predictor only.
+drop1.full.tr.subset2=drop1(full.choice.tr.subset2, test="Chisq")
+round(drop1.full.tr.subset2,3)
 ```
 # Only dogs that approached tunnel in TB and did not in FB (N=72)
 ```{r}
@@ -1420,4 +1455,10 @@ null.choice.breed.subset1 <- glmer(choice ~  z.age + sex + first_baited_bucket+
 )
 
 as.data.frame(anova(null.choice.breed.subset1, full.choice.breed.subset1, test="Chisq")) #full-null model comparison is not significant (chisq(2)=0.40, p = 0.817)
+```
+
+# Session info
+```{r}
+sessionInfo()
+packageVersion("lme4")
 ```
