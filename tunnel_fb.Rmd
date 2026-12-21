@@ -18,7 +18,7 @@ library(car)
 source("functions/diagnostic_fcns.r")
 source("functions/glmm_stability.r")
 source("functions/boot_glmm.r")
-load("./workspace/Tunnel_FB_workspace.RData")
+#load("./workspace/Tunnel_FB_workspace.RData")
 ```
 
 # Import data
@@ -29,7 +29,9 @@ load("./workspace/Tunnel_FB_workspace.RData")
 xdata <- read.csv("data/Tunnel_FB_tested_dogs.csv", header = TRUE) %>%
    mutate(first_touch_letter = as.factor(first_touch_letter),
          condition = as.factor(condition),
-         age_months = as.numeric(age_months)) %>%
+         age_months = as.numeric(age_months),
+  #add column with independent vs cooperative breeds distinction 
+  breed_type = ifelse(FCI_group %in% c("1", "2", "7", "8"), "cooperative", "independent")) %>% 
   filter(first_touch_letter %in% c("A", "B")) %>%   # Keep rows where first_touch_letter is "A" or "B" in case of NAs
   droplevels()
 
@@ -59,7 +61,10 @@ ldata<-ldata %>%
 ```{r}
 all.data<-xdata %>%
   mutate(CDL_name = as.factor(CDL_name))%>%
-full_join(ldata, by = "CDL_name") #left join if not all dogs have been coded
+full_join(ldata, by = "CDL_name") %>% 
+ # add column with experience in dogs sport as binary (yes/no) variable
+  mutate(training = ifelse(is.na(experience_in_dog_sports), "no", "yes")) %>%
+  mutate(breed_type = ifelse(FCI_group %in% c("1", "2", "7", "8"), "cooperative", "independent"))#left join if not all dogs have been coded
 
 ```
 # Subjects
@@ -81,6 +86,16 @@ tb.data<-all.data %>%
   filter(condition=="true_belief")
 fb.data<-all.data %>% 
   filter(condition=="false_belief")
+
+cooperative_data<-xdata %>% 
+  filter(breed_type!="independent")
+independent_data<-xdata %>% 
+  filter(breed_type!="cooperative")
+
+training_data<-all.data %>% 
+  filter(training!="no")
+no_training_data<-all.data %>% 
+  filter(training!="yes")
 
 summary(tb.data$age_months)
 sd(tb.data$age_months)
@@ -173,19 +188,10 @@ ggsave(
 
 
 ```{r}
-#add column with independent vs cooperative breeds distinction 
-xdata<-xdata %>% 
-  mutate(breed_type = ifelse(FCI_group %in% c("1", "2", "7", "8"), "cooperative", "independent"))
-
 table(xdata$breed_type)
 
 table(xdata$first_touch_letter, xdata$breed_type, xdata$condition)
 table(xdata$breed_type, xdata$condition) 
-
-#add column with experience in dogs sport as binary (yes/no) variable
-all.data<-all.data %>%
-  mutate(training = ifelse(is.na(experience_in_dog_sports), "no", "yes")) %>% 
-  mutate(breed_type = ifelse(FCI_group %in% c("1", "2", "7", "8"), "cooperative", "independent"))
 
 table(all.data$training) #no yes 
                          #72  48 
@@ -238,11 +244,6 @@ p.choice.breed.type
 ```
 ### Mosaic Plot breed performance
 ```{r}
-cooperative_data<-xdata %>% 
-  filter(breed_type!="independent")
-independent_data<-xdata %>% 
-  filter(breed_type!="cooperative")
-
 #mosaic plot data for cooperative
 mosaic.cooperative.plot.data  <- cooperative_data %>%
   mutate(first_touch_letter = fct_relevel(first_touch_letter, "B", "A")) %>%
@@ -330,13 +331,6 @@ p.choice.training
 ```{r}
 table(all.data$condition, all.data$training)
 table(all.data$training, all.data$first_touch_letter)
-
-
-
-training_data<-all.data %>% 
-  filter(training!="no")
-no_training_data<-all.data %>% 
-  filter(training!="yes")
 
 #mosaic plot data for training
 mosaic.training.plot.data  <- training_data %>%
@@ -632,7 +626,7 @@ levels(as.factor(all.data$breed_recoded))
   mutate(breed_type = ifelse(FCI_group %in% c("1", "2", "7", "8"), "cooperative", "independent")) %>%  #add breed type
   mutate(choice = ifelse(first_touch_letter == "A", 1, 0)) %>% #recode so that we look at A choices
   #making sure factors are treated as such
-  mutate(Subject=as.factor(Subject)) %>% 
+ # mutate(subject=as.factor(subject)) %>% 
   mutate(breed=as.factor(breed)) %>% 
   mutate(breed_type=as.factor(breed_type)) %>% 
   mutate(sex=as.factor(sex)) %>% 
@@ -666,11 +660,6 @@ which(model.data$nr_fam_phase3_trials>4) #all ok
 str(model.data)
 ```
 ### GLMM 01: choice - model with breed as random intercept
-```{r}
-xx.fe.re=fe.re.tab(fe.model="choice ~ condition*breed_type + age_months + sex + first_baited_bucket",
-                   re="(1|breed_recoded)", data=model.data)
-xx.fe.re$summary
-```
 
 ``` {r mixed modeling, error=TRUE}
 #full model with all rs within breed
@@ -695,7 +684,7 @@ drop1.full.int=drop1(full.choice.int, test="Chisq")
 round(drop1.full.int,3)
 #interaction not significant (chisq=0.004, p=0.952)
 ```
-####the interaction condition*breed_type is not significant, so we remove it but keep both main effects
+#### the interaction condition*breed_type is not significant, so we remove it but keep both main effects
 ``` {r mixed modeling, error=TRUE}
 #full model with all rs within breed
 
@@ -960,7 +949,7 @@ table(xdata$condition, xdata$man_check_approach_tunnel)
 fisher.test(table(xdata$condition, xdata$man_check_approach_tunnel))
 prop.test(table(xdata$condition, xdata$man_check_approach_tunnel))
 
-# Manipulation check split by breed type (recommended for the Results): only cooperative dogs approached the tunnel more often in TB than FB.
+# Manipulation check split by breed type: only cooperative dogs approached the tunnel more often in TB than FB.
 # Cooperative: TB 30/37 vs FB 14/35, Fisher p < .001; independent: TB 15/23 vs FB 19/25, Fisher p = .53
 table(xdata$breed_type, xdata$condition, xdata$man_check_approach_tunnel)
 fisher.test(table(cooperative_data$condition, cooperative_data$man_check_approach_tunnel))
@@ -968,10 +957,14 @@ fisher.test(table(independent_data$condition, independent_data$man_check_approac
 # condition x breed type interaction on the probability to approach the tunnel (LRT chisq(1) = 8.32, p = .004)
 approach.glm <- glm(as.numeric(man_check_approach_tunnel) ~ condition * breed_type, data = xdata, family = binomial)
 drop1(approach.glm, test = "Chisq")
+
 # mean latency to approach by breed type and condition (cooperative 12.3 vs 21.1 s; independent 13.8 vs 16.1 s)
 all.data %>% group_by(breed_type, condition) %>% summarise(mean.latency = mean(latency, na.rm = TRUE), .groups = "drop")
 t.test(latency ~ condition, data = filter(all.data, breed_type == "cooperative"))
 t.test(latency ~ condition, data = filter(all.data, breed_type == "independent"))
+
+latency.lm <- lm(latency ~ condition * breed_type, data = all.data)
+summary(latency.lm)
 ```
 #Inter-observer reliability
 ```{r}
