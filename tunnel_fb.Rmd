@@ -784,13 +784,7 @@ mm1_choice_output_table <-
 write.csv(mm1_choice_output_table, file = "saves/mm1_choice_output_table_breed_type.csv")
 ```
 # GLMM02: choice as a function of training*condition and breed type
-```{r}
-### GLMM 02: choice - model with training as predictor
 
-xx.fe.re2=fe.re.tab(fe.model="choice ~ training*condition + breed_type + age_months + sex + first_baited_bucket",
-                   re="(1|breed_recoded)", data=model.data)
-xx.fe.re2$summary
-```
 ``` {r mixed modeling, error=TRUE}
 #full model with all rs within breed
 
@@ -955,16 +949,40 @@ table(xdata$breed_type, xdata$condition, xdata$man_check_approach_tunnel)
 fisher.test(table(cooperative_data$condition, cooperative_data$man_check_approach_tunnel))
 fisher.test(table(independent_data$condition, independent_data$man_check_approach_tunnel))
 # condition x breed type interaction on the probability to approach the tunnel (LRT chisq(1) = 8.32, p = .004)
-approach.glm <- glm(as.numeric(man_check_approach_tunnel) ~ condition * breed_type, data = xdata, family = binomial)
-drop1(approach.glm, test = "Chisq")
+
+xdata <- xdata %>%
+  mutate(
+    condition.c = as.numeric(scale(
+      as.numeric(as.factor(condition)), scale = F, center = T
+    )),
+    breed_recoded = case_when(
+      breed == "wolfspitz"
+      | breed == "spitz"
+      ~ "german_spitz",
+      #spitz was also German spitz
+      TRUE ~ as.character(breed) # Preserve original values as character
+    ),
+    breed_recoded = as.factor(breed_recoded)
+  )
+
+approach.glmer <- glmer(as.numeric(man_check_approach_tunnel) ~ condition * breed_type + (1+condition.c|| breed_recoded), data = xdata, family = binomial, control=glmerControl(optimizer="bobyqa",optCtrl=list(maxfun=2e5)))
+
+drop1(approach.glmer, test = "Chisq")
 
 # mean latency to approach by breed type and condition (cooperative 12.3 vs 21.1 s; independent 13.8 vs 16.1 s)
 all.data %>% group_by(breed_type, condition) %>% summarise(mean.latency = mean(latency, na.rm = TRUE), .groups = "drop")
 t.test(latency ~ condition, data = filter(all.data, breed_type == "cooperative"))
 t.test(latency ~ condition, data = filter(all.data, breed_type == "independent"))
 
-latency.lm <- lm(latency ~ condition * breed_type, data = all.data)
-summary(latency.lm)
+all.data<-all.data %>% 
+  mutate(condition.c=as.numeric(scale(
+      as.numeric(as.factor(condition)), scale = F, center = T
+    )))
+latency.lmer <- lmer(latency ~ condition * breed_type + (1+ condition.c|| breed_recoded), data = all.data)
+summary(latency.lmer)
+#p-values
+latency.lmer.reml<-lmerTest::lmer(latency ~ condition * breed_type + (1+ condition.c|| breed_recoded), data = all.data, REML=T)
+summary(latency.lmer.reml)
 ```
 #Inter-observer reliability
 ```{r}
@@ -1042,11 +1060,6 @@ model.data.subset<-model.data %>%
 ```
 
 ### GLMM 03: choice - only dogs who approached tunnel in TB
-```{r}
-xx.fe.re.03=fe.re.tab(fe.model="choice ~ condition*breed_type + age_months + sex + first_baited_bucket",
-                   re="(1|breed_recoded)", data=model.data.subset)
-xx.fe.re.03$summary
-```
 
 ``` {r mixed modeling, error=TRUE}
 #full model with all rs within breed
@@ -1124,7 +1137,7 @@ as.data.frame(anova(null.choice.tr.subset, full.choice.tr.subset, test="Chisq"))
 #  full-null comparison IS significant, chisq(3) = 8.32, p = 0.040 
 
 #  Because the full-null comparison is now significant, the individual predictors are tested
-# (condition chisq(1) = 2.21, p = 0.137; training chisq(1) = 3.53, p = 0.060; breed type chisq(1) = 2.10, p = 0.147)
+# (condition chisq(1) = 2.21, p = 0.136; training chisq(1) = 3.53, p = 0.060; breed type chisq(1) = 2.10, p = 0.147)
 drop1.full.tr.subset=drop1(full.choice.tr.subset, test="Chisq")
 round(drop1.full.tr.subset,3)
 ```
@@ -1152,11 +1165,6 @@ levels(as.factor(model.data.subset2$man_check_approach_tunnel))
 ```
 
 ### GLMM 05: choice - only dogs who approached tunnel in either condition
-```{r}
-xx.fe.re.05=fe.re.tab(fe.model="choice ~ condition*breed_type + age_months + sex + first_baited_bucket",
-                   re="(1|breed_recoded)", data=model.data.subset2)
-xx.fe.re.05$summary
-```
 
 ``` {r mixed modeling, error=TRUE}
 #full model with all rs within breed
@@ -1391,11 +1399,6 @@ table(model.data.subset1$condition, model.data.subset1$breed_type)
 ```
 
 ### GLMM 07: choice - only dogs who approached tunnel in TB and did not in FB
-```{r}
-xx.fe.re.07=fe.re.tab(fe.model="choice ~ condition*breed_type + age_months + sex + first_baited_bucket",
-                   re="(1|breed_recoded)", data=model.data.subset1)
-xx.fe.re.07$summary
-```
 
 ``` {r mixed modeling, error=TRUE}
 #full model with all rs within breed
